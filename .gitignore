@@ -1,0 +1,17 @@
+# 虚拟环境
+.venv/
+venv/
+ENV/
+env/
+
+# Python 缓存文件
+__pycache__/
+*.pyc
+
+# 编辑器设置
+.vscode/
+.idea/
+
+# 其他临时文件
+*.log
+*.tmp
