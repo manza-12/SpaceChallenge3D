@@ -29,9 +29,9 @@ def parse_args():
     parser = argparse.ArgumentParser(
         description='GA-APF 训练：用遗传算法优化无人机人工势场参数'
     )
-    parser.add_argument('--pop_size',    type=int,   default=10,   help='种群大小（默认10，调试用）')
-    parser.add_argument('--generations', type=int,   default=10,   help='进化代数（默认10，调试用）')
-    parser.add_argument('--scenes',      type=int,   default=1,    help='每次评估的场景数（默认1，调试用）')
+    parser.add_argument('--pop_size',    type=int,   default=50,    help='种群大小（默认50）')
+    parser.add_argument('--generations', type=int,   default=100,   help='进化代数（默认100）')
+    parser.add_argument('--scenes',      type=int,   default=5,     help='每次评估的场景数（默认5）')
     parser.add_argument('--seed',        type=int,   default=42,   help='随机种子（默认42）')
     parser.add_argument('--elite',       type=int,   default=2,    help='精英个体数（默认2）')
     parser.add_argument('--tournament_k',type=int,   default=3,    help='锦标赛规模（默认3）')
@@ -126,7 +126,7 @@ def main():
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump(output_data, f, ensure_ascii=False, indent=2)
 
-    print(f"\n💾 最优参数已保存至: {out_path}")
+    print(f"\n[OK] 最优参数已保存至: {out_path}")
     print("   运行 `python demo.py` 可查看 3D 可视化演示。")
 
 

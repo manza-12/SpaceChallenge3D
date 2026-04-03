@@ -1,112 +1,123 @@
+"""
+simulation_3d.py
+===============
+纯可视化层：接收仿真轨迹数据，渲染 3D 场景。
+不包含任何仿真逻辑。
+"""
+
 import pyvista as pv
 import numpy as np
 import time
 
-# 禁用 VTK 警告输出
 pv.set_error_output_file('nul')
 
-def check_cylinder_overlap(pos1, r1, pos2, r2):
-    """检查两个圆柱是否重叠（只检查xy平面）"""
-    dist = np.sqrt((pos1[0] - pos2[0])**2 + (pos1[1] - pos2[1])**2)
-    return dist < (r1 + r2)
-
-def generate_no_fly_zones(n, x_range, y_range):
-    """生成不重叠的圆柱形禁飞区"""
-    zones = []
-    for _ in range(n):
-        for _ in range(100):
-            radius = np.random.uniform(50, 100)
-            pos = np.array([np.random.uniform(*x_range), np.random.uniform(*y_range), 250])
-            overlap = any(check_cylinder_overlap(pos, radius, z[0], z[1]) for z in zones)
-            if not overlap:
-                zones.append((pos, radius))
-                break
-    return zones
+MAX_TRAJECTORY_POINTS = 600
+TRAJ_LINE_WIDTH = 2
+TRAJ_COLORS = [
+    [0, 255, 0], [0, 180, 0], [0, 0, 255], [0, 100, 255], [0, 180, 255],
+    [30, 0, 255], [80, 0, 255], [0, 220, 220], [60, 150, 255], [100, 100, 255]
+]
 
 
-# 飞行器配置（10个高速飞行器）
-n_aircraft = 10
-aircraft_positions = np.random.uniform([0, 0, 0], [50, 10, 500], (n_aircraft, 3))
-# 速度：100km/s 随机方向
-aircraft_velocities = np.random.randn(n_aircraft, 3)
-aircraft_velocities = aircraft_velocities / np.linalg.norm(aircraft_velocities, axis=1, keepdims=True) * 100.0
+def visualize(positions_history, no_fly_zones, target_pos, target_radius=20.0,
+              dt=0.05, speed_factor=1.0):
+    """
+    3D 可视化回放。
 
-# 禁飞区配置（5个圆柱，半径≤100km，在航向1500-3000km、横向500km范围内）
-no_fly_zones = generate_no_fly_zones(5, (1500, 3000), (0, 500))
+    Parameters
+    ----------
+    positions_history : list of np.ndarray, shape (n_aircraft, 3)
+        每个时间步的飞行器位置列表。
+    no_fly_zones : list of (pos[3], radius)
+        禁飞区。
+    target_pos : np.ndarray shape (3,)
+        目标中心。
+    target_radius : float
+        目标半径。
+    dt : float
+        时间步长（秒）。
+    speed_factor : float
+        回放速度倍率（>1 加速，<1 减速）。
+    """
+    n_aircraft = positions_history[0].shape[0]
 
-# 目标配置（半径20km圆域，在航向3800-3995km、横向50km范围内）
-target_pos = np.array([np.random.uniform(3800, 3995), np.random.uniform(0, 50), 250])
-target_radius = 20
+    plotter = pv.Plotter()
+    plotter.set_background('white')
 
+    # 空域边框
+    bounds_box = pv.Box(bounds=[0, 4000, 0, 500, 0, 500])
+    plotter.add_mesh(bounds_box, color='lightgray', opacity=0.1, style='surface')
+    plotter.show_bounds(
+        bounds=[0, 4000, 0, 500, 0, 500],
+        grid='back', location='outer', ticks='outside',
+        xtitle='航向 (m)', ytitle='横向 (m)', ztitle='高度 (m)',
+        font_size=10, color='gray'
+    )
 
-# 创建绘图器
-plotter = pv.Plotter()
-plotter.set_background('white')
+    # 禁飞区
+    for pos, radius in no_fly_zones:
+        cyl = pv.Cylinder(center=pos, direction=[0, 0, 1], radius=radius, height=500)
+        plotter.add_mesh(cyl, color='red', opacity=0.3)
 
-# 添加空域边框（浅灰色半透明）
-bounds_box = pv.Box(bounds=[0, 4000, 0, 500, 0, 500])
-plotter.add_mesh(bounds_box, color='lightgray', opacity=0.1, style='surface')
+    # 目标区
+    tgt_cyl = pv.Cylinder(
+        center=target_pos, direction=[0, 0, 1],
+        radius=target_radius, height=500
+    )
+    plotter.add_mesh(tgt_cyl, color='yellow', opacity=0.5)
 
-# 显示网格和坐标轴
-plotter.show_bounds(
-    bounds=[0, 4000, 0, 500, 0, 500],
-    grid='back',
-    location='outer',
-    ticks='outside',
-    xtitle='航向 (km)',
-    ytitle='横向 (km)',
-    ztitle='高度 (km)',
-    font_size=10,
-    color='gray'
-)
+    # 飞行器点云
+    aircraft_points = pv.PolyData(positions_history[0].copy())
+    plotter.add_points(
+        aircraft_points,
+        scalars=np.arange(n_aircraft),
+        cmap=['green'] * 2 + ['blue'] * 8,
+        point_size=8,
+        render_points_as_spheres=True,
+        show_scalar_bar=False
+    )
 
-# 添加禁飞区（红色半透明圆柱）
-no_fly_actors = []
-for pos, radius in no_fly_zones:
-    cylinder = pv.Cylinder(center=pos, direction=[0, 0, 1], radius=radius, height=500)
-    actor = plotter.add_mesh(cylinder, color='red', opacity=0.3)
-    no_fly_actors.append(actor)
+    # 轨迹 actors
+    traj_actors = [None] * n_aircraft
+    traj_history = [[] for _ in range(n_aircraft)]
 
-# 添加目标区（黄色半透明圆柱）
-target_cylinder = pv.Cylinder(center=target_pos, direction=[0, 0, 1], radius=target_radius, height=500)
-plotter.add_mesh(target_cylinder, color='yellow', opacity=0.5)
+    plotter.camera_position = 'iso'
+    plotter.reset_camera()
+    plotter.show(interactive_update=True, auto_close=False)
 
-# 创建飞行器点云（前2个绿色，后8个蓝色）
-aircraft_points = pv.PolyData(aircraft_positions)
-colors = np.array(['green']*2 + ['blue']*8)
-aircraft_actor = plotter.add_points(aircraft_points, scalars=np.arange(n_aircraft), cmap=['green', 'green', 'blue', 'blue', 'blue', 'blue', 'blue', 'blue', 'blue', 'blue'], point_size=8, render_points_as_spheres=True, show_scalar_bar=False)
+    total_frames = len(positions_history)
+    for frame_idx in range(total_frames):
+        positions = positions_history[frame_idx]
 
+        # 更新轨迹
+        for i in range(n_aircraft):
+            traj_history[i].append(positions[i].copy())
+            if len(traj_history[i]) > MAX_TRAJECTORY_POINTS:
+                traj_history[i].pop(0)
 
-# 设置相机视角
-plotter.camera_position = 'iso'
-plotter.reset_camera()
+            if len(traj_history[i]) >= 2:
+                pts   = np.array(traj_history[i])
+                n_pts = len(pts)
+                traj_line        = pv.PolyData()
+                traj_line.points = pts
+                traj_line.lines  = np.hstack([[2, j, j + 1] for j in range(n_pts - 1)])
 
-# 打开窗口
-plotter.show(interactive_update=True, auto_close=False)
+                if traj_actors[i] is None:
+                    traj_actors[i] = plotter.add_mesh(
+                        traj_line,
+                        color=TRAJ_COLORS[i],
+                        line_width=TRAJ_LINE_WIDTH,
+                        opacity=0.8
+                    )
+                else:
+                    traj_actors[i].GetMapper().SetInputData(traj_line)
 
-# 动画循环（30秒，20 FPS）
-dt = 0.05  # 时间步长（秒）
-for frame in range(600):
-    # 更新飞行器位置：位置 += 速度 × 时间步长
-    aircraft_positions += aircraft_velocities * dt
+        # 更新点云（防闪烁）
+        aircraft_points.points = positions
+        aircraft_points.Modified()
+        plotter.update()
+        plotter.iren.process_events()
 
-    # 边界处理：反弹（碰到边界时速度反向）
-    for i in range(n_aircraft):
-        if aircraft_positions[i, 0] <= 0 or aircraft_positions[i, 0] >= 4000:
-            aircraft_velocities[i, 0] *= -1
-            aircraft_positions[i, 0] = np.clip(aircraft_positions[i, 0], 0, 4000)
-        if aircraft_positions[i, 1] <= 0 or aircraft_positions[i, 1] >= 500:
-            aircraft_velocities[i, 1] *= -1
-            aircraft_positions[i, 1] = np.clip(aircraft_positions[i, 1], 0, 500)
-        if aircraft_positions[i, 2] <= 0 or aircraft_positions[i, 2] >= 500:
-            aircraft_velocities[i, 2] *= -1
-            aircraft_positions[i, 2] = np.clip(aircraft_positions[i, 2], 0, 500)
+        time.sleep(dt / speed_factor)
 
-    # 更新点云位置（防闪烁）
-    aircraft_points.points = aircraft_positions
-    aircraft_points.Modified()
-
-    plotter.update()
-    time.sleep(dt)
-
-plotter.close()
+    plotter.close()

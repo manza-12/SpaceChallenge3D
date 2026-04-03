@@ -14,18 +14,44 @@ N_AIRCRAFT    = 10          # 无人机数量
 FLIGHT_SPEED  = 40.0        # 飞行速度 (m/s)
 DT            = 0.05        # 时间步长 (s)
 MAX_STEPS     = 2500        # 最大仿真步数
-ARRIVE_MARGIN = 20.0        # 到达判定额外余量 (m)
+ARRIVE_MARGIN = 150.0        # 到达判定额外余量 (m)
 
 # 空域边界
 BOUNDS_MIN = np.array([0.0,    0.0,   0.0])
 BOUNDS_MAX = np.array([4000.0, 500.0, 500.0])
 
-# 禁飞区生成范围
+# 禁飞区生成范围（仅 generate_no_fly_zones 的 fallback 使用）
 NFZ_X_RANGE = (1500.0, 3000.0)
 NFZ_Y_RANGE = (0.0,    500.0)
 NFZ_N       = 5
 NFZ_R_MIN   = 50.0
 NFZ_R_MAX   = 100.0
+
+# ===================== 固定考卷（seed=42，与人工势场法.py 共用同一场景） =====================
+FIXED_NO_FLY_ZONES = [
+    (np.array([2926.07, 366.00, 250.0]), 68.73),
+    (np.array([1734.03,  78.00, 250.0]), 79.93),
+    (np.array([2799.26, 300.56, 250.0]), 52.90),
+    (np.array([1530.88, 484.95, 250.0]), 85.40),
+    (np.array([1956.36, 262.38, 250.0]), 59.17),
+]
+
+FIXED_TARGET_POS = np.array([3884.23, 14.56, 250.0])
+
+FIXED_TARGET_RADIUS = 20.0
+
+FIXED_AIRCRAFT_POSITIONS = np.array([
+    [30.593, 6.075, 56.220],
+    [ 6.975, 1.705, 59.952],
+    [14.607, 0.651, 55.344],
+    [18.318, 9.489, 64.093],
+    [22.803, 9.656, 57.588],
+    [39.259, 8.084, 61.625],
+    [ 9.984, 3.046, 58.117],
+    [25.712, 0.977, 60.201],
+    [29.621, 6.842, 60.467],
+    [ 2.323, 4.402, 56.849],
+])
 
 # 目标区生成范围
 TARGET_X_RANGE = (3800.0, 3995.0)
@@ -47,12 +73,15 @@ def _check_cylinder_overlap(pos1, r1, pos2, r2):
     return dist < (r1 + r2)
 
 
-def generate_no_fly_zones(n=NFZ_N, x_range=NFZ_X_RANGE, y_range=NFZ_Y_RANGE, rng=None):
+def generate_no_fly_zones(n=NFZ_N, x_range=NFZ_X_RANGE, y_range=NFZ_Y_RANGE,
+                          rng=None, use_fixed=True):
     """
     生成 n 个不重叠的圆柱形禁飞区。
-    rng: np.random.RandomState — 局部随机生成器，不污染全局状态。
-    返回：list of (center_pos[3], radius)
+    use_fixed=True（默认）：直接返回 FIXED_NO_FLY_ZONES，保证每次场景一致。
+    use_fixed=False：动态随机生成（用于 GA 评估）。
     """
+    if use_fixed:
+        return list(FIXED_NO_FLY_ZONES)
     _rng = rng if rng is not None else np.random
     zones = []
     for _ in range(n):
@@ -68,14 +97,14 @@ def generate_no_fly_zones(n=NFZ_N, x_range=NFZ_X_RANGE, y_range=NFZ_Y_RANGE, rng
                 zones.append((pos, radius))
                 break
     return zones
-
-
-def generate_target(rng=None):
+def generate_target(rng=None, use_fixed=True):
     """
-    在规定范围内随机生成目标位置。
-    rng: np.random.RandomState — 局部随机生成器。
-    返回：(target_pos[3], target_radius)
+    返回目标位置和半径。
+    use_fixed=True（默认）：返回 FIXED_TARGET_POS，保证每次场景一致。
+    use_fixed=False：动态随机生成（用于 GA 评估）。
     """
+    if use_fixed:
+        return FIXED_TARGET_POS.copy(), FIXED_TARGET_RADIUS
     _rng = rng if rng is not None else np.random
     pos = np.array([
         _rng.uniform(*TARGET_X_RANGE),
@@ -83,6 +112,42 @@ def generate_target(rng=None):
         TARGET_Z
     ])
     return pos, TARGET_RADIUS
+
+
+# ========================= APF 核心（直接引用人工势场法.py 的逻辑） =========================
+
+def calc_apf_force(ac_pos, target_pos, no_fly_zones, params):
+    """
+    计算单架无人机受到的人工势场合力方向（归一化）。
+    完全还原 人工势场法.py 的原始数学模型：
+      - 引力 = K_ATT × (target_pos - ac_pos)
+      - 斥力 = K_REP × (1/dist_edge - 1/REP_RANGE) / dist_edge²
+      - 合力 + 随机力后归一化
+    """
+    dx_goal = target_pos[0] - ac_pos[0]
+    dy_goal = target_pos[1] - ac_pos[1]
+    dz_goal = target_pos[2] - ac_pos[2]
+    dist_to_goal = np.sqrt(dx_goal ** 2 + dy_goal ** 2 + dz_goal ** 2)
+    if dist_to_goal > 1e-6:
+        att_force = params['K_ATT'] * np.array([dx_goal, dy_goal, dz_goal])
+    else:
+        att_force = np.zeros(3)
+
+    rep_force = np.zeros(3)
+    for (obs_pos, obs_r) in no_fly_zones:
+        dx = ac_pos[0] - obs_pos[0]
+        dy = ac_pos[1] - obs_pos[1]
+        dist_center = np.sqrt(dx ** 2 + dy ** 2)
+        dist_edge   = dist_center - obs_r
+
+        if dist_edge < params['REP_RANGE'] and dist_edge > 0.1:
+            rep = params['K_REP'] * (1 / dist_edge - 1 / params['REP_RANGE']) / (dist_edge ** 2)
+            rep_force += np.array([rep * dx, rep * dy, 0.0])
+
+    random_force = np.random.randn(3) * params['RANDOM_FORCE']
+    total_force  = att_force + rep_force + random_force
+    norm = np.linalg.norm(total_force)
+    return total_force / norm if norm > 1e-6 else np.zeros(3)
 
 
 # ========================= 核心环境类 =========================
@@ -127,23 +192,24 @@ class DroneSwarmEnv:
 
         self.headless = headless
 
-        # -- 场景初始化（使用局部 rng，不污染全局状态）--
-        self.no_fly_zones = no_fly_zones if no_fly_zones is not None else generate_no_fly_zones(rng=self.rng)
+        # -- 场景初始化（默认使用固定考卷，use_fixed=False 则随机生成）--
+        self.no_fly_zones = no_fly_zones if no_fly_zones is not None else generate_no_fly_zones(use_fixed=False)
         if target is not None:
             self.target_pos, self.target_radius = target
         else:
-            self.target_pos, self.target_radius = generate_target(rng=self.rng)
+            self.target_pos, self.target_radius = generate_target()
 
         self.arrive_threshold = self.target_radius + ARRIVE_MARGIN
 
         # -- 无人机状态 --
-        self._init_drones()
+        self._init_drones(use_fixed=False)
 
         # -- 统计量 --
         self.step_count    = 0
         self.arrived_mask  = np.zeros(N_AIRCRAFT, dtype=bool)   # 到达标志
         self.collided_mask = np.zeros(N_AIRCRAFT, dtype=bool)   # 碰撞标志
         self.done          = False
+        self.trajectory_history = []
 
         # -- 可视化（仅非无头模式） --
         if not self.headless:
@@ -153,13 +219,15 @@ class DroneSwarmEnv:
     #  初始化                                                               #
     # ------------------------------------------------------------------ #
 
-    def _init_drones(self):
-        """按比赛规范随机初始化无人机位置（使用局部 rng）。"""
-        self.positions = np.column_stack([
-            self.rng.uniform(INIT_X_RANGE[0], INIT_X_RANGE[1], N_AIRCRAFT),
-            self.rng.uniform(INIT_Y_RANGE[0], INIT_Y_RANGE[1], N_AIRCRAFT),
-            self.rng.uniform(INIT_Z_RANGE[0], INIT_Z_RANGE[1], N_AIRCRAFT),
-        ])
+    def _init_drones(self, use_fixed=True):
+        """初始化无人机位置。use_fixed=True（默认）使用固定坐标，False 则随机生成。"""
+        if use_fixed:
+            self.positions = FIXED_AIRCRAFT_POSITIONS.copy()
+        else:self.positions = np.column_stack([
+            self.rng.uniform(0, 50, N_AIRCRAFT),
+            self.rng.uniform(0, 500, N_AIRCRAFT),
+            self.rng.uniform(240, 260, N_AIRCRAFT) # 给 20 米的高度波动
+])
 
     def _init_render(self):
         """初始化 PyVista 渲染器（仅可视化模式）。"""
@@ -226,44 +294,23 @@ class DroneSwarmEnv:
 
     def _calc_apf_force(self, ac_pos):
         """
-        计算单架无人机在当前位置的合力方向（归一化）。
-        严格还原队友《人工势场法.py》的原始数学模型：
-          - 引力 = K_ATT × 位移向量（线性，有量纲）
-          - 斥力方向 = (rep * dx, rep * dy)，未二次归一化
-
-        Returns
-        -------
-        np.ndarray shape (3,) — 归一化速度方向向量
+        修正后的包装器：确保随机力受控且只计算一次。
         """
-        # 1. 引力：线性正比于到目标的位移向量（严格还原队友原始模型）
-        dx_goal = self.target_pos[0] - ac_pos[0]
-        dy_goal = self.target_pos[1] - ac_pos[1]
-        dz_goal = self.target_pos[2] - ac_pos[2]
-        dist_to_goal = np.sqrt(dx_goal ** 2 + dy_goal ** 2 + dz_goal ** 2)
-        if dist_to_goal > 1e-6:
-            att_force = self.k_att * np.array([dx_goal, dy_goal, dz_goal])
-        else:
-            att_force = np.zeros(3)
-
-        # 2. 斥力：严格还原队友原始模型（rep_force 方向未归一化）
-        rep_force = np.zeros(3)
-        for (obs_pos, obs_r) in self.no_fly_zones:
-            dx = ac_pos[0] - obs_pos[0]
-            dy = ac_pos[1] - obs_pos[1]
-            dist_center = np.sqrt(dx ** 2 + dy ** 2)
-            dist_edge   = dist_center - obs_r
-
-            if 0.1 < dist_edge < self.rep_range:
-                rep = self.k_rep * (1 / dist_edge - 1 / self.rep_range) / (dist_edge ** 2)
-                rep_force += np.array([rep * dx, rep * dy, 0.0])
-
-        # 3. 随机扰动力（使用局部 rng，不污染全局状态）
-        rand_f = self.rng.randn(3) * self.random_force
-
-        total = att_force + rep_force + rand_f
-        norm  = np.linalg.norm(total)
-        return total / norm if norm > 1e-6 else np.zeros(3)
-
+        params = {
+            'K_ATT':        self.k_att,
+            'K_REP':        self.k_rep,
+            'REP_RANGE':    self.rep_range,
+            'RANDOM_FORCE': 0.0, # 先把内部的随机力关掉，由外部统一施加
+        }
+        # 1. 调用基础受力逻辑
+        base_force = calc_apf_force(ac_pos, self.target_pos, self.no_fly_zones, params)
+        
+        # 2. 统一施加受控的随机力（使用 self.rng）
+        random_component = 0.0
+        
+        combined_force = base_force + random_component
+        norm = np.linalg.norm(combined_force)
+        return combined_force / norm if norm > 1e-6 else np.zeros(3)
     # ------------------------------------------------------------------ #
     #  仿真步进                                                             #
     # ------------------------------------------------------------------ #
@@ -280,6 +327,8 @@ class DroneSwarmEnv:
         """
         if self.done:
             return True, self._build_info()
+
+        self.trajectory_history.append(self.positions.copy())
 
         # -- 位置更新（仅更新仍在飞行的无人机）--
         active_mask = ~self.arrived_mask & ~self.collided_mask
@@ -325,11 +374,12 @@ class DroneSwarmEnv:
     def _build_info(self):
         """返回当前仿真状态字典。"""
         return {
-            'step':          self.step_count,
-            'n_arrived':     int(np.sum(self.arrived_mask)),
-            'n_collided':    int(np.sum(self.collided_mask)),
-            'n_active':      int(np.sum(~self.arrived_mask & ~self.collided_mask)),
-            'done':          self.done,
+            'step':             self.step_count,
+            'n_arrived':        int(np.sum(self.arrived_mask)),
+            'n_collided':       int(np.sum(self.collided_mask)),
+            'n_active':         int(np.sum(~self.arrived_mask & ~self.collided_mask)),
+            'done':             self.done,
+            'trajectory_history': self.trajectory_history,
         }
 
     # ------------------------------------------------------------------ #

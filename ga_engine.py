@@ -31,18 +31,18 @@ import numpy as np
 PARAM_NAMES = ['K_ATT', 'K_REP', 'REP_RANGE', 'RANDOM_FORCE']
 
 PARAM_BOUNDS = {
-    'K_ATT':        (0.05,    5.0),
+    'K_ATT':        (0.05,    15.0),
     'K_REP':        (500.0,   50000.0),
     'REP_RANGE':    (50.0,    500.0),
     'RANDOM_FORCE': (0.01,    1.0),
 }
 
 # ========================= 默认 GA 超参数 =========================
-DEFAULT_POP_SIZE      = 30     # 种群大小
-DEFAULT_N_GENERATIONS = 40     # 进化代数
+DEFAULT_POP_SIZE      = 50     # 种群大小
+DEFAULT_N_GENERATIONS = 100    # 进化代数
 DEFAULT_TOURNAMENT_K  = 3      # 锦标赛参与人数
 DEFAULT_CROSSOVER_P   = 0.9    # 交叉概率
-DEFAULT_MUTATION_P    = 0.3    # 每个个体的变异概率
+DEFAULT_MUTATION_P    = 0.6    # 每个个体的变异概率
 DEFAULT_SIGMA_FRAC    = 0.1    # 高斯变异标准差 = σ_frac × (upper - lower)
 
 
@@ -80,6 +80,7 @@ def init_population(pop_size: int = DEFAULT_POP_SIZE, seed: int = None) -> np.nd
     low  = np.array([PARAM_BOUNDS[k][0] for k in PARAM_NAMES])
     high = np.array([PARAM_BOUNDS[k][1] for k in PARAM_NAMES])
     population = np.random.uniform(low, high, size=(pop_size, len(PARAM_NAMES)))
+
     return population
 
 
@@ -319,7 +320,7 @@ class GeneticAlgorithm:
             population = np.vstack([elite_genes, np.array(new_pop)])
 
         if self.verbose:
-            print(f"\n✅ GA 进化完成！最优适应度 = {best_fitness:.2f}")
+            print(f"\n[OK] GA 进化完成！最优适应度 = {best_fitness:.2f}")
             best_params = decode(best_gene)
             for k, v in best_params.items():
                 print(f"   {k:15s} = {v}")

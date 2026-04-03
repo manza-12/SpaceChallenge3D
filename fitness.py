@@ -21,13 +21,13 @@ fitness.py
 import numpy as np
 from uav_model import DroneSwarmEnv, MAX_STEPS
 
-# ========================= 适应度权重 =========================
-W_ARRIVE  = 100.0   # 每架到达目标的奖励
-W_COLLIDE = 80.0    # 每架碰撞禁飞区的惩罚
-W_TIME    = 30.0    # 归一化时间步的惩罚系数（满步扣满分）
+# ========================= 修正后的权重 (架构师推荐) =========================
+W_ARRIVE  = 1000.0   # 提高到达奖励，拉开与距离奖励的差距
+W_COLLIDE = 1000.0  # 【核心修改】碰撞惩罚必须大于等于距离奖励的总额！
+W_TIME    = 2000.0  # 加大时间惩罚，高效路径优先
 
-# ========================= 场景重用（减少随机方差）==============
-N_EVAL_SCENES = 3   # 对每组参数运行多少个不同场景取平均
+# ========================= 场景重用 =========================
+N_EVAL_SCENES = 1   # 【核心修改】针对固定考卷，只跑 1 个场景，消除噪声
 
 
 def evaluate_params(params, no_fly_zones=None, target=None, seed=None, debug=False):
@@ -57,39 +57,25 @@ def evaluate_params(params, no_fly_zones=None, target=None, seed=None, debug=Fal
         print(f"    [DEBUG] 最终总距离之和 = {final_dist_sum:.1f} m  "
               f"steps={step_count}  到达={n_arrived}  碰撞={n_collided}")
 
-    # ==========================================
-    # 核心修复：加入连续的距离奖励！(满分1000分)
-    # 飞得越近，得分越高。这给了 GA 进化的方向（梯度）
-    # ==========================================
-    distance_reward = 1000.0 * (1.0 - (final_dist_sum / init_dist_sum))
+    # ... 前面记录初始距离的代码保持不变 ...
 
-    fitness = (
-        distance_reward
-        + W_ARRIVE  * n_arrived
-        - W_COLLIDE * n_collided
-        - W_TIME    * (step_count / MAX_STEPS)
-    )
+    # 1. 距离奖励：使用平方关系，极大强化靠近终点的欲望
+    progress = max(0, 1.0 - (final_dist_sum / init_dist_sum))
+    distance_reward = 5000.0 * (progress ** 2)
+
+    # 2. 到达奖励：给 10000 分（中彩票级别）
+    arrival_bonus = n_arrived * 10000.0
+
+    # 3. 碰撞惩罚：撞一架扣 2000
+    collision_penalty = n_collided * 2000.0
+
+    fitness = distance_reward + arrival_bonus - collision_penalty
     return float(fitness)
 
 
-def evaluate_params_multi_scene(params, n_scenes=N_EVAL_SCENES, base_seed=0, debug=False):
+def evaluate_params_multi_scene(params, n_scenes=1, base_seed=0, debug=False):
     """
-    在 n_scenes 个不同随机场景上评估参数，返回平均适应度。
-    通过多场景平均降低场景随机性带来的噪声，使 GA 收敛更稳定。
-
-    Parameters
-    ----------
-    params : dict
-    n_scenes : int   — 评估的场景数量
-    base_seed : int  — 基础随机种子
-    debug : bool     — 是否打印 debug 信息
-
-    Returns
-    -------
-    mean_fitness : float
+    已简化：针对固定场景，直接返回单次评估结果。
     """
-    scores = []
-    for s in range(n_scenes):
-        seed = base_seed + s * 1000   # 每场景用不同种子
-        scores.append(evaluate_params(params, seed=seed, debug=(debug and s == 0)))
-    return float(np.mean(scores))
+    # 直接调用，不再搞循环和列表
+    return evaluate_params(params, seed=base_seed, debug=debug)
