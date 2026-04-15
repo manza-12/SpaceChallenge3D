@@ -15,3 +15,15 @@ __pycache__/
 # 其他临时文件
 *.log
 *.tmp
+
+# 压缩包（用微信传的历史压缩文件）
+*.zip
+*.rar
+*.7z
+
+# 训练输出/时间戳文件
+*-bestparams*.txt
+*-bestparams*.json
+
+# 带空格/特殊字符的历史 pycache 文件夹
+"-files __pycache__"
