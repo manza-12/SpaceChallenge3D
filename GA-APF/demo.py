@@ -60,7 +60,7 @@ def main():
         np.random.seed(args.seed)
 
     print("运行仿真...")
-    env = DroneSwarmEnv(params, headless=True)
+    env = DroneSwarmEnv(params, headless=True, record_trajectory=True)
     info = env.run_episode()
 
     print(f"\n仿真结束（step={info['step']}）")
