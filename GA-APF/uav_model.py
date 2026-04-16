@@ -13,7 +13,7 @@ import numpy as np
 N_AIRCRAFT    = 10          # 无人机数量
 FLIGHT_SPEED  = 40.0        # 飞行速度 (m/s)
 DT            = 0.05        # 时间步长 (s)
-MAX_STEPS     = 2500        # 最大仿真步数
+MAX_STEPS     = 4000        # 最大仿真步数
 ARRIVE_MARGIN = 150.0        # 到达判定额外余量 (m)
 
 # 空域边界
@@ -175,7 +175,7 @@ class DroneSwarmEnv:
         随机种子，用于复现
     """
 
-    def __init__(self, params, headless=True, no_fly_zones=None, target=None, seed=None):
+    def __init__(self, params, headless=True, no_fly_zones=None, target=None, seed=None, record_trajectory=False):
         # ------------------------------------------------------------------ #
         # Bug Fix 2: 使用独立 RandomState，彻底隔离全局 numpy 随机状态。
         # 原代码用 np.random.seed() 重置全局状态，导致同一代所有个体
@@ -209,7 +209,8 @@ class DroneSwarmEnv:
         self.arrived_mask  = np.zeros(N_AIRCRAFT, dtype=bool)   # 到达标志
         self.collided_mask = np.zeros(N_AIRCRAFT, dtype=bool)   # 碰撞标志
         self.done          = False
-        self.trajectory_history = []
+        self.record_trajectory = record_trajectory  # 新增：轨迹记录开关
+        self.trajectory_history = [] if record_trajectory else None  # 新增：仅开启时初始化
 
         # -- 可视化（仅非无头模式） --
         if not self.headless:
@@ -327,8 +328,8 @@ class DroneSwarmEnv:
         """
         if self.done:
             return True, self._build_info()
-
-        self.trajectory_history.append(self.positions.copy())
+        if self.record_trajectory:
+            self.trajectory_history.append(self.positions.copy())
 
         # -- 位置更新（仅更新仍在飞行的无人机）--
         active_mask = ~self.arrived_mask & ~self.collided_mask
@@ -373,15 +374,18 @@ class DroneSwarmEnv:
 
     def _build_info(self):
         """返回当前仿真状态字典。"""
-        return {
-            'step':             self.step_count,
-            'n_arrived':        int(np.sum(self.arrived_mask)),
-            'n_collided':       int(np.sum(self.collided_mask)),
-            'n_active':         int(np.sum(~self.arrived_mask & ~self.collided_mask)),
-            'done':             self.done,
-            'trajectory_history': self.trajectory_history,
+        # 第一步：先初始化info字典，定义基础字段（必须先做！）
+        info = {
+            'step': self.step_count,
+            'n_arrived': int(np.sum(self.arrived_mask)),
+            'n_collided': int(np.sum(self.collided_mask)),
+            'n_active': int(np.sum(~self.arrived_mask & ~self.collided_mask)),
+            'done': self.done,
         }
-
+        # 第二步：仅开启轨迹记录时，才追加轨迹字段
+        if self.record_trajectory:
+            info['trajectory_history'] = self.trajectory_history
+        return info
     # ------------------------------------------------------------------ #
     #  完整回合                                                             #
     # ------------------------------------------------------------------ #

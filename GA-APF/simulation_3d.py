@@ -83,7 +83,7 @@ def visualize(positions_history, no_fly_zones, target_pos, target_radius=20.0,
 
     plotter.camera_position = 'iso'
     plotter.reset_camera()
-    plotter.show(interactive_update=True, auto_close=False)
+    plotter.show(interactive_update=True, auto_close=False, window_size=(1200, 800))
 
     total_frames = len(positions_history)
     for frame_idx in range(total_frames):

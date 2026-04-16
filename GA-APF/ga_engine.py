@@ -38,8 +38,8 @@ PARAM_BOUNDS = {
 }
 
 # ========================= 默认 GA 超参数 =========================
-DEFAULT_POP_SIZE      = 50     # 种群大小
-DEFAULT_N_GENERATIONS = 100    # 进化代数
+DEFAULT_POP_SIZE      = 200     # 种群大小
+DEFAULT_N_GENERATIONS = 500    # 进化代数
 DEFAULT_TOURNAMENT_K  = 3      # 锦标赛参与人数
 DEFAULT_CROSSOVER_P   = 0.9    # 交叉概率
 DEFAULT_MUTATION_P    = 0.6    # 每个个体的变异概率
@@ -67,21 +67,48 @@ def clip_gene(gene: np.ndarray) -> np.ndarray:
 
 # ========================= 种群初始化 =========================
 
-def init_population(pop_size: int = DEFAULT_POP_SIZE, seed: int = None) -> np.ndarray:
-    """
-    在参数边界内均匀随机初始化种群。
+def init_population(pop_size=200, seed=42):
+    # 固定配置：20段，每段10个个体 → 总种群200
+    SEGMENT_COUNT = 20
+    NUM_PER_SEGMENT = 10
+    # 校验种群数量必须是 20*10=200
+    assert pop_size == SEGMENT_COUNT * NUM_PER_SEGMENT, "种群大小必须固定为200（20段×10个）"
 
-    Returns
-    -------
-    population : np.ndarray, shape (pop_size, 4)
-    """
-    if seed is not None:
-        np.random.seed(seed)
-    low  = np.array([PARAM_BOUNDS[k][0] for k in PARAM_NAMES])
-    high = np.array([PARAM_BOUNDS[k][1] for k in PARAM_NAMES])
-    population = np.random.uniform(low, high, size=(pop_size, len(PARAM_NAMES)))
+    np.random.seed(seed)
+    population = []
 
-    return population
+    def generate_param_values(param_name):
+        """单个参数：均分20段 → 每段生成10个随机值"""
+        low, high = PARAM_BOUNDS[param_name]
+        # 生成20个等宽分段（21个端点 = 20段）
+        segment_points = np.linspace(low, high, SEGMENT_COUNT + 1)
+        param_values = []
+        # 遍历每一段，段内随机生成10个值
+        for i in range(SEGMENT_COUNT):
+            left = segment_points[i]
+            right = segment_points[i + 1]
+            # 分段内随机生成10个个体
+            values = np.random.uniform(left, right, NUM_PER_SEGMENT)
+            param_values.extend(values)
+        return param_values
+
+    # 为4个参数分别生成 20段×10个 的值
+    k_att_vals = generate_param_values("K_ATT")
+    k_rep_vals = generate_param_values("K_REP")
+    rep_range_vals = generate_param_values("REP_RANGE")
+    rand_force_vals = generate_param_values("RANDOM_FORCE")
+
+    # 组合成完整种群
+    for i in range(pop_size):
+        gene = [
+            k_att_vals[i],
+            k_rep_vals[i],
+            rep_range_vals[i],
+            rand_force_vals[i]
+        ]
+        population.append(gene)
+
+    return np.array(population)
 
 
 # ========================= 选择算子 =========================
@@ -270,10 +297,9 @@ class GeneticAlgorithm:
 
         for gen in range(self.n_generations):
             # 2. 适应度评估
-            fitness_scores = np.array([
-                self.fitness_fn(decode(gene)) for gene in population
-            ])
-
+            params_list = [decode(gene) for gene in population]
+            # 调用批量评估函数
+            fitness_scores = self.fitness_fn(params_list)
             # 3. 更新全局最优
             gen_best_idx = int(np.argmax(fitness_scores))
             if fitness_scores[gen_best_idx] > best_fitness:
